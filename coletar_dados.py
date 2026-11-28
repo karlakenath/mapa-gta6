@@ -36,12 +36,20 @@ USER_AGENT = (
 )
 
 # Níveis de zoom originais (Mapbox z) baixados localmente:
-# orig_z=8 -> local_z=0 (1x1 = 256px)
+# orig_z=8  -> local_z=0 (1x1   = 256px)
 # orig_z=12 -> local_z=4 (16x16 = 4096px)
 # orig_z=13 -> local_z=5 (32x32 = 8192px)
+# orig_z=14 -> local_z=6 (64x64 = 16384px)
 TILESET_MAX_LOCAL_ZOOM = {
-    "Day": 5,    # 8192x8192 px (1.365 tiles)
-    "Night": 4,  # 4096x4096 px (341 tiles)
+    "Day": 6,    # 16384x16384 px (área completa da ilha no z=6)
+    "Night": 6,  # 16384x16384 px (área completa da ilha nos z=5..6)
+}
+
+# Bounding box exata da ilha de Leonida (+ margem de oceano) em zooms altos
+# para manter o repositório enxuto para GitHub Pages sem perder nenhum pixel de terra/água rasa
+ISLAND_LOCAL_BOUNDS = {
+    5: {"x_min": 8, "x_max": 25, "y_min": 6, "y_max": 26},
+    6: {"x_min": 17, "x_max": 49, "y_min": 12, "y_max": 52},
 }
 
 LEAFLET_ASSETS = {
@@ -232,21 +240,46 @@ def download_tiles_for_sets(
         )
 
         ts_jobs = 0
+        zoom_tile_bounds: dict[str, dict[str, int]] = {}
         for local_z in range(0, max_local_z + 1):
             orig_z = orig_min_zoom + local_z
             b = bounds.get(str(orig_z)) or bounds.get(orig_z)
-            if not isinstance(b, dict):
-                continue
-            x_min = int(b["x"]["min"])
-            x_max = int(b["x"]["max"])
-            y_min = int(b["y"]["min"])
-            y_max = int(b["y"]["max"])
-            offset = 127 * (2**local_z)
+            if isinstance(b, dict):
+                x_min_orig = int(b["x"]["min"])
+                x_max_orig = int(b["x"]["max"])
+                y_min_orig = int(b["y"]["min"])
+                y_max_orig = int(b["y"]["max"])
+            else:
+                offset_tmp = 127 * (2**local_z)
+                span_tmp = (2**local_z) - 1
+                x_min_orig, x_max_orig = offset_tmp, offset_tmp + span_tmp
+                y_min_orig, y_max_orig = offset_tmp, offset_tmp + span_tmp
 
-            for orig_x in range(x_min, x_max + 1):
-                local_x = orig_x - offset
-                for orig_y in range(y_min, y_max + 1):
-                    local_y = orig_y - offset
+            offset = 127 * (2**local_z)
+            lx_min = x_min_orig - offset
+            lx_max = x_max_orig - offset
+            ly_min = y_min_orig - offset
+            ly_max = y_max_orig - offset
+
+            # Para z=6 (Day/Night) e z=5 (Night), recorta exatamente para a ilha de Leonida (+ margem)
+            if local_z in ISLAND_LOCAL_BOUNDS and (local_z >= 6 or slug == "night"):
+                ib = ISLAND_LOCAL_BOUNDS[local_z]
+                lx_min = max(lx_min, ib["x_min"])
+                lx_max = min(lx_max, ib["x_max"])
+                ly_min = max(ly_min, ib["y_min"])
+                ly_max = min(ly_max, ib["y_max"])
+
+            zoom_tile_bounds[str(local_z)] = {
+                "x_min": lx_min,
+                "x_max": lx_max,
+                "y_min": ly_min,
+                "y_max": ly_max,
+            }
+
+            for local_x in range(lx_min, lx_max + 1):
+                orig_x = local_x + offset
+                for local_y in range(ly_min, ly_max + 1):
+                    orig_y = local_y + offset
                     url = (
                         remote_pattern.replace("{z}", str(orig_z))
                         .replace("{x}", str(orig_x))
@@ -266,10 +299,11 @@ def download_tiles_for_sets(
                 "extension": ext,
                 "min_zoom": 0,
                 "max_native_zoom": max_local_z,
-                "max_zoom": max_local_z + 3,
+                "max_zoom": max_local_z + 1,
                 "orig_min_zoom": orig_min_zoom,
                 "tile_size": 256,
                 "background_color": bg_color,
+                "zoom_tile_bounds": zoom_tile_bounds,
                 "planned_tiles": ts_jobs,
             }
         )
@@ -486,7 +520,60 @@ def main() -> int:
         action="store_true",
         help="Reutiliza o gta6_dados.json bruto existente sem reabrir o Playwright.",
     )
+    parser.add_argument(
+        "--update-tiles",
+        action="store_true",
+        help="Baixa níveis adicionais de tiles (ex: zoom 6) e atualiza tile_sets preservando o gta6_dados.json traduzido.",
+    )
     args = parser.parse_args()
+
+    if args.update_tiles and OUTPUT_JSON.exists():
+        print(f"[INFO] Atualizando tiles de alta resolução a partir de {OUTPUT_JSON} ...")
+        dataset = json.loads(OUTPUT_JSON.read_text(encoding="utf-8"))
+        session = requests.Session()
+        session.headers.update(
+            {
+                "User-Agent": USER_AGENT,
+                "Referer": TARGET_URL,
+                "Origin": "https://mapgenie.io",
+            }
+        )
+        # Reconstroi lista de tile_sets preservando nomes traduzidos
+        existing_ts = dataset.get("tile_sets") or []
+        source_ts = []
+        for ts in existing_ts:
+            orig_name = "Day" if ts.get("slug") == "day" else "Night" if ts.get("slug") == "night" else ts.get("name")
+            source_ts.append(
+                {
+                    "id": ts.get("id"),
+                    "name": orig_name,
+                    "pattern": ts.get("remote_pattern"),
+                    "extension": ts.get("extension", "jpg"),
+                    "min_zoom": ts.get("orig_min_zoom", 8),
+                    "tiles_max_zoom": 16,
+                    "background_color": ts.get("background_color"),
+                    "bounds": {},
+                }
+            )
+        updated_ts = download_tiles_for_sets(session, source_ts, TILES_CDN_BASE)
+        total_planned = sum(t.get("planned_tiles", 0) for t in updated_ts)
+        total_avail = sum(t.get("downloaded_tiles", 0) for t in updated_ts)
+        if total_planned == 0 or total_avail < int(total_planned * 0.95):
+            print(
+                f"[ERRO] Tiles incompletos ({total_avail}/{total_planned}). "
+                "Verifique o acesso à rede; gta6_dados.json não foi alterado.",
+                file=sys.stderr,
+            )
+            return 1
+        # Preserva nomes traduzidos (ex: Dia / Noite)
+        names_by_slug = {ts.get("slug"): ts.get("name") for ts in existing_ts}
+        for ts in updated_ts:
+            if ts["slug"] in names_by_slug:
+                ts["name"] = names_by_slug[ts["slug"]]
+        dataset["tile_sets"] = updated_ts
+        OUTPUT_JSON.write_text(json.dumps(dataset, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        print(f"[SUCESSO] tile_sets atualizados em {OUTPUT_JSON.name} preservando tradução PT-BR.")
+        return 0
 
     if args.from_existing and OUTPUT_JSON.exists():
         print(f"[INFO] Carregando dados brutos existentes de {OUTPUT_JSON} ...")

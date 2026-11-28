@@ -6,8 +6,8 @@
  * - Funciona offline em Modo Avião no Android, iOS e Desktop.
  */
 
-const APP_CACHE = "gta6-leonida-app-v1";
-const TILES_CACHE = "gta6-leonida-tiles-v1";
+const APP_CACHE = "gta6-leonida-app-v2";
+const TILES_CACHE = "gta6-leonida-tiles-v2";
 
 const PRECACHE_ASSETS = [
   "./",

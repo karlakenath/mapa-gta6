@@ -983,16 +983,49 @@
   }
 
   /* ========================================================================
+   * Camada de Tiles com Fallback de Oceano (evita 404 fora da área da ilha)
+   * ======================================================================== */
+  function makeOceanTileDataUri(hexColor) {
+    const color = encodeURIComponent(hexColor || "#2f90b0");
+    return `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='256' height='256'%3E%3Crect width='256' height='256' fill='${color}'/%3E%3C/svg%3E`;
+  }
+
+  const LeonidaTileLayer = L.TileLayer.extend({
+    initialize(urlTemplate, options, tsConfig) {
+      this._tsConfig = tsConfig || {};
+      this._oceanDataUri = makeOceanTileDataUri(this._tsConfig.background_color);
+      L.TileLayer.prototype.initialize.call(this, urlTemplate, options);
+    },
+
+    getTileUrl(coords) {
+      const z = this._getZoomForUrl();
+      const boundsMap = this._tsConfig.zoom_tile_bounds;
+      if (boundsMap && boundsMap[String(z)]) {
+        const b = boundsMap[String(z)];
+        if (coords.x < b.x_min || coords.x > b.x_max || coords.y < b.y_min || coords.y > b.y_max) {
+          return this._oceanDataUri;
+        }
+      }
+      return L.TileLayer.prototype.getTileUrl.call(this, coords);
+    },
+  });
+
+  /* ========================================================================
    * Inicialização do Mapa Leaflet (L.CRS.Simple)
    * ======================================================================== */
   function initLeafletMap() {
     const mapBounds = L.latLngBounds([-256, 0], [0, 256]);
     const paddedBounds = L.latLngBounds([-280, -24], [24, 280]);
 
+    const initialTs =
+      state.data.tile_sets.find((t) => t.slug === state.activeTilesetSlug) || state.data.tile_sets[0];
+    const initialMaxNative = initialTs ? Number(initialTs.max_native_zoom ?? 5) : 5;
+    const initialMaxZoom = initialMaxNative + 1;
+
     const map = L.map("map", {
       crs: L.CRS.Simple,
       minZoom: 1,
-      maxZoom: 8,
+      maxZoom: initialMaxZoom,
       zoomSnap: 0.5,
       zoomDelta: 0.5,
       wheelPxPerZoomLevel: 90,
@@ -1005,18 +1038,25 @@
     L.control.zoom({ position: "bottomright" }).addTo(map);
     state.map = map;
 
-    // Registra tilesets offline (Dia / Noite)
+    // Registra tilesets offline (Dia / Noite) sem esticar além de 1 nível acima do zoom nativo
     for (const ts of state.data.tile_sets) {
-      const layer = L.tileLayer(ts.local_template, {
-        minZoom: ts.min_zoom,
-        maxNativeZoom: ts.max_native_zoom,
-        maxZoom: ts.max_zoom,
-        tileSize: ts.tile_size || 256,
-        bounds: mapBounds,
-        noWrap: true,
-        keepBuffer: 4,
-      });
-      state.tileLayers.set(ts.slug, { layer, config: ts });
+      const maxNative = Number(ts.max_native_zoom ?? (ts.slug === "night" ? 4 : 5));
+      const maxZoomAllowed = maxNative + 1;
+      const layer = new LeonidaTileLayer(
+        ts.local_template,
+        {
+          minZoom: ts.min_zoom ?? 0,
+          maxNativeZoom: maxNative,
+          maxZoom: maxZoomAllowed,
+          tileSize: ts.tile_size || 256,
+          bounds: mapBounds,
+          noWrap: true,
+          keepBuffer: 4,
+          errorTileUrl: makeOceanTileDataUri(ts.background_color),
+        },
+        ts
+      );
+      state.tileLayers.set(ts.slug, { layer, config: ts, maxNative, maxZoomAllowed });
     }
 
     switchTileset(state.activeTilesetSlug);
@@ -1080,6 +1120,10 @@
       if (key === targetSlug) {
         entry.layer.addTo(state.map);
         dom.mapContainer.style.background = entry.config.background_color || "#1c2838";
+        state.map.setMaxZoom(entry.maxZoomAllowed);
+        if (state.map.getZoom() > entry.maxZoomAllowed) {
+          state.map.setZoom(entry.maxZoomAllowed);
+        }
       }
     }
 

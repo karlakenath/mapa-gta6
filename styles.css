@@ -641,6 +641,10 @@ body {
   background: inherit;
 }
 
+.leaflet-tile {
+  image-rendering: high-quality;
+}
+
 .floating-open-btn {
   position: absolute;
   top: 14px;
