@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0e17" />
+  <meta name="description" content="Mapa interativo 100% offline de Leonida (GTA 6) em Português do Brasil." />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Mapa GTA 6" />
+  <title>Mapa GTA 6 - Leonida</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23ff4d8d'/%3E%3Cstop offset='1' stop-color='%2322d3ee'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='14' fill='url(%23g)'/%3E%3Ctext x='32' y='43' font-family='Arial,sans-serif' font-size='30' font-weight='900' text-anchor='middle' fill='white'%3EVI%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./vendor/leaflet/leaflet.css" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Backdrop mobile -->
+    <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+    <!-- Barra lateral estilo MapGenie -->
+    <aside id="sidebar" class="sidebar" aria-label="Filtros e progresso do mapa">
+      <header class="sidebar-header">
+        <div class="brand">
+          <div class="brand-badge">VI</div>
+          <div class="brand-text">
+            <h1>LEONIDA</h1>
+            <p>Mapa Interativo • GTA 6</p>
+          </div>
+        </div>
+        <button id="btn-close-sidebar" class="icon-btn" title="Recolher barra lateral" aria-label="Recolher barra lateral">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M15 18l-6-6 6-6" />
+          </svg>
+        </button>
+      </header>
+
+      <!-- Contador de Progresso -->
+      <section class="progress-card" aria-label="Progresso geral">
+        <div class="progress-header">
+          <span class="progress-label">Progresso Geral</span>
+          <span id="progress-numbers" class="progress-numbers">0 / 0</span>
+        </div>
+        <div class="progress-bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div id="progress-bar-fill" class="progress-bar-fill" style="width: 0%"></div>
+        </div>
+        <div class="progress-subrow">
+          <span id="progress-percent">0.0% concluído</span>
+          <span id="notes-count" class="notes-badge-summary">0 anotações</span>
+        </div>
+      </section>
+
+      <!-- Campo de Busca -->
+      <section class="search-section">
+        <form id="search-form" class="search-row" role="search">
+          <div class="search-input-wrap">
+            <svg class="search-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="7" />
+              <path d="M21 21l-4.35-4.35" />
+            </svg>
+            <input
+              id="search-input"
+              type="search"
+              placeholder="Buscar local, categoria, região ou nota..."
+              aria-label="Buscar local, categoria, região ou nota"
+              autocomplete="off"
+            />
+            <button id="btn-clear-search" class="clear-search-btn hidden" type="button" title="Limpar busca" aria-label="Limpar busca">×</button>
+          </div>
+          <button id="btn-search" class="btn btn-search" type="submit" title="Buscar e filtrar (funciona sem acentos)">
+            Buscar
+          </button>
+        </form>
+        <div id="search-meta" class="search-meta hidden"></div>
+        <div id="search-results" class="search-results hidden" role="listbox" aria-label="Resultados da busca"></div>
+      </section>
+
+      <!-- Ações Rápidas -->
+      <section class="quick-actions">
+        <div class="action-btn-row">
+          <button id="btn-show-all" class="btn btn-primary" type="button">Mostrar Tudo</button>
+          <button id="btn-hide-all" class="btn btn-secondary" type="button">Ocultar Tudo</button>
+        </div>
+        <div class="toggle-row">
+          <label class="toggle-chip">
+            <input id="chk-hide-completed" type="checkbox" />
+            <span>Ocultar concluídos</span>
+          </label>
+          <label class="toggle-chip">
+            <input id="chk-only-notes" type="checkbox" />
+            <span>Com anotações</span>
+          </label>
+        </div>
+      </section>
+
+      <!-- Lista de Grupos e Categorias -->
+      <div id="categories-container" class="categories-container" role="region" aria-label="Categorias do mapa">
+        <!-- Preenchido dinamicamente pelo app.js -->
+      </div>
+
+      <!-- Rodapé da Sidebar -->
+      <footer class="sidebar-footer">
+        <button id="btn-export" class="footer-btn" type="button" title="Exportar progresso e anotações (JSON)">
+          Exportar
+        </button>
+        <button id="btn-import" class="footer-btn" type="button" title="Importar backup de progresso (JSON)">
+          Importar
+        </button>
+        <input id="file-import" type="file" accept="application/json" class="hidden" />
+        <button id="btn-reset" class="footer-btn danger" type="button" title="Limpar progresso e anotações salvos">
+          Resetar
+        </button>
+      </footer>
+    </aside>
+
+    <!-- Área Principal do Mapa -->
+    <main id="map-container" class="map-container">
+      <!-- Botão flutuante para abrir sidebar -->
+      <button id="btn-open-sidebar" class="floating-open-btn hidden" title="Abrir painel de filtros" aria-label="Abrir painel de filtros">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M3 6h18M3 12h18M3 18h18" />
+        </svg>
+        <span>Filtros</span>
+      </button>
+
+      <!-- Barra de Controles Flutuantes do Mapa -->
+      <div class="map-top-controls">
+        <div class="control-pill" title="Marcadores atualmente visíveis">
+          <span class="dot-live"></span>
+          <span id="visible-markers-count">0 marcadores</span>
+        </div>
+
+        <div class="tileset-switch" role="group" aria-label="Estilo do mapa">
+          <button id="btn-style-day" class="switch-btn active" type="button">☀ Dia</button>
+          <button id="btn-style-night" class="switch-btn" type="button">☾ Noite</button>
+        </div>
+
+        <button id="btn-toggle-regions" class="control-pill clickable active" type="button" title="Mostrar ou ocultar nomes das regiões">
+          Regiões
+        </button>
+
+        <button id="btn-recenter" class="control-pill clickable" type="button" title="Centralizar mapa em Leonida">
+          ⌖ Centralizar
+        </button>
+      </div>
+
+      <!-- Mapa Leaflet -->
+      <div id="map" role="application" aria-label="Mapa interativo de Leonida (GTA 6)"></div>
+
+      <!-- Tooltip leve ao passar o mouse em um marcador -->
+      <div id="marker-tooltip" class="marker-tooltip hidden" role="tooltip"></div>
+
+      <!-- Coordenadas do cursor -->
+      <div id="coords-display" class="coords-display">Leonida • Lat: 0.0000 | Lng: 0.0000</div>
+
+      <!-- Overlay de Carregamento / Fallback file:// -->
+      <div id="loading-overlay" class="loading-overlay">
+        <div class="loading-card">
+          <div class="spinner"></div>
+          <h2 id="loading-title">Carregando Leonida...</h2>
+          <p id="loading-subtitle">Lendo gta6_dados.json e preparando o atlas de ícones.</p>
+          <div id="manual-load-box" class="manual-load-box hidden">
+            <p class="manual-hint">
+              Seu navegador bloqueou a leitura automática via <code>file://</code>.
+              Inicie um servidor local (<code>python -m http.server 8000</code>) ou selecione o arquivo <code>gta6_dados.json</code> abaixo:
+            </p>
+            <label class="btn btn-primary file-picker-label">
+              Selecionar gta6_dados.json
+              <input id="manual-json-input" type="file" accept=".json,application/json" class="hidden" />
+            </label>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Toast de feedback -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="./vendor/leaflet/leaflet.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

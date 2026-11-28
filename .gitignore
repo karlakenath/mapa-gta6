@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+gta6_dados_en.json
+cache_traducao_ptbr.json
