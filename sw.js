@@ -1,13 +1,17 @@
 /* Service Worker — Mapa GTA 6 - Leonida (PWA 100% Offline)
  *
+ * Versão v3: força descarte de caches antigos (v1/v2) para garantir os tiles nítidos
+ * de alta resolução (até zoom 7 / 32768px) e as atualizações de app.js / styles.css.
+ *
  * Estratégias:
  * - Pré-cache no install: shell completo (HTML, CSS, JS, JSON, atlas, vendor Leaflet, ícones e tiles base).
- * - Cache sob demanda (Cache-First + salvar no cache) para todos os tiles visitados em tiles/.
- * - Funciona offline em Modo Avião no Android, iOS e Desktop.
+ * - Network-First com fallback para cache nos arquivos principais do app (sempre atualizado quando online,
+ *   100% funcional em Modo Avião quando offline).
+ * - Cache-First com gravação sob demanda para todos os tiles visitados em tiles/.
  */
 
-const APP_CACHE = "gta6-leonida-app-v2";
-const TILES_CACHE = "gta6-leonida-tiles-v2";
+const APP_CACHE = "gta6-leonida-app-v3";
+const TILES_CACHE = "gta6-leonida-tiles-v3";
 
 const PRECACHE_ASSETS = [
   "./",
@@ -77,7 +81,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // 1. Tiles do mapa: Cache-First com gravação sob demanda em TILES_CACHE
+  // 1. Tiles do mapa: Cache-First com gravação sob demanda em TILES_CACHE (v3)
   if (url.pathname.includes("/tiles/")) {
     event.respondWith(
       caches.open(TILES_CACHE).then(async (tileCache) => {
@@ -98,37 +102,41 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // 2. Navegação (HTML): tenta cache primeiro para abrir instantaneamente em Modo Avião
-  if (req.mode === "navigate") {
+  // 2. Arquivos principais (HTML, JS, CSS, JSON, manifest): Network-First com fallback para cache offline
+  const isCoreFile =
+    req.mode === "navigate" ||
+    url.pathname.endsWith(".html") ||
+    url.pathname.endsWith(".js") ||
+    url.pathname.endsWith(".css") ||
+    url.pathname.endsWith(".json");
+
+  if (isCoreFile) {
     event.respondWith(
-      caches.match("./index.html").then(async (cached) => {
-        if (cached) {
-          // Atualiza em segundo plano se houver rede
-          fetch(req)
-            .then((resp) => {
-              if (resp && resp.ok) {
-                caches.open(APP_CACHE).then((c) => c.put("./index.html", resp));
-              }
-            })
-            .catch(() => {});
-          return cached;
-        }
-        try {
-          const networkResp = await fetch(req);
+      fetch(req)
+        .then((networkResp) => {
           if (networkResp && networkResp.ok) {
-            const cache = await caches.open(APP_CACHE);
-            cache.put("./index.html", networkResp.clone());
+            const cloneReq = networkResp.clone();
+            const cloneNav = req.mode === "navigate" ? networkResp.clone() : null;
+            caches.open(APP_CACHE).then((cache) => {
+              cache.put(req, cloneReq);
+              if (cloneNav) {
+                cache.put("./index.html", cloneNav);
+              }
+            });
           }
           return networkResp;
-        } catch {
-          return new Response("Offline", { status: 503, statusText: "Offline" });
-        }
-      })
+        })
+        .catch(async () => {
+          const cached =
+            (await caches.match(req)) ||
+            (req.mode === "navigate" ? await caches.match("./index.html") : null);
+          return cached || new Response("Offline", { status: 503, statusText: "Offline" });
+        })
     );
     return;
   }
 
-  // 3. Demais arquivos essenciais do app (JS, CSS, JSON, atlas, vendor, ícones): Cache-First
+  // 3. Demais ativos estáticos (atlas.png, ícones PNG, vendor): Cache-First
   event.respondWith(
     caches.match(req).then(async (cached) => {
       if (cached) return cached;

@@ -36,21 +36,59 @@ USER_AGENT = (
 )
 
 # Níveis de zoom originais (Mapbox z) baixados localmente:
-# orig_z=8  -> local_z=0 (1x1   = 256px)
-# orig_z=12 -> local_z=4 (16x16 = 4096px)
-# orig_z=13 -> local_z=5 (32x32 = 8192px)
-# orig_z=14 -> local_z=6 (64x64 = 16384px)
+# orig_z=8  -> local_z=0 (1x1     = 256px)
+# orig_z=12 -> local_z=4 (16x16   = 4096px)
+# orig_z=13 -> local_z=5 (32x32   = 8192px)
+# orig_z=14 -> local_z=6 (64x64   = 16384px)
+# orig_z=15 -> local_z=7 (128x128 = 32768px)
 TILESET_MAX_LOCAL_ZOOM = {
-    "Day": 6,    # 16384x16384 px (área completa da ilha no z=6)
-    "Night": 6,  # 16384x16384 px (área completa da ilha nos z=5..6)
+    "Day": 7,    # 32768x32768 px (máscara real da ilha no z=7)
+    "Night": 7,  # 32768x32768 px (máscara real da ilha no z=7)
 }
 
 # Bounding box exata da ilha de Leonida (+ margem de oceano) em zooms altos
-# para manter o repositório enxuto para GitHub Pages sem perder nenhum pixel de terra/água rasa
 ISLAND_LOCAL_BOUNDS = {
     5: {"x_min": 8, "x_max": 25, "y_min": 6, "y_max": 26},
     6: {"x_min": 17, "x_max": 49, "y_min": 12, "y_max": 52},
 }
+
+
+def compute_z7_island_row_ranges() -> dict[str, list[int]]:
+    """
+    Calcula por linha y (0..127) o intervalo [x_min, x_max] de tiles no zoom 7 (32768px)
+    que cobrem toda a ilha de Leonida + águas rasas + 1 tile de margem de oceano,
+    evitando baixar milhares de tiles de mar aberto vazio.
+    """
+    overview = TILES_DIR / "day" / "0" / "0" / "0.jpg"
+    if not overview.exists():
+        # Fallback retangular seguro caso o tile 0/0/0 ainda não exista
+        return {str(y): [34, 98] for y in range(24, 105)}
+
+    from PIL import Image
+
+    img = Image.open(overview).convert("RGB")
+    bg = img.getpixel((0, 0))
+    rows: dict[int, list[int]] = {}
+    for py in range(256):
+        for px in range(256):
+            pix = img.getpixel((px, py))
+            if abs(pix[0] - bg[0]) + abs(pix[1] - bg[1]) + abs(pix[2] - bg[2]) > 12:
+                base_x = px // 2
+                base_y = py // 2
+                for dy in (-1, 0, 1):
+                    ny = base_y + dy
+                    if 0 <= ny < 128:
+                        for dx in (-1, 0, 1):
+                            nx = base_x + dx
+                            if 0 <= nx < 128:
+                                if ny not in rows:
+                                    rows[ny] = [nx, nx]
+                                else:
+                                    if nx < rows[ny][0]:
+                                        rows[ny][0] = nx
+                                    if nx > rows[ny][1]:
+                                        rows[ny][1] = nx
+    return {str(y): rows[y] for y in sorted(rows)}
 
 LEAFLET_ASSETS = {
     "leaflet.css": "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css",
@@ -241,6 +279,9 @@ def download_tiles_for_sets(
 
         ts_jobs = 0
         zoom_tile_bounds: dict[str, dict[str, int]] = {}
+        zoom_row_ranges: dict[str, dict[str, list[int]]] = {}
+        z7_ranges = compute_z7_island_row_ranges() if max_local_z >= 7 else {}
+
         for local_z in range(0, max_local_z + 1):
             orig_z = orig_min_zoom + local_z
             b = bounds.get(str(orig_z)) or bounds.get(orig_z)
@@ -260,6 +301,24 @@ def download_tiles_for_sets(
             lx_max = x_max_orig - offset
             ly_min = y_min_orig - offset
             ly_max = y_max_orig - offset
+
+            # Zoom 7 (32768px): usa máscara exata por linha da ilha (+ margem de oceano)
+            if local_z == 7 and z7_ranges:
+                zoom_row_ranges["7"] = z7_ranges
+                for y_str, (rx_min, rx_max) in z7_ranges.items():
+                    local_y = int(y_str)
+                    orig_y = local_y + offset
+                    for local_x in range(rx_min, rx_max + 1):
+                        orig_x = local_x + offset
+                        url = (
+                            remote_pattern.replace("{z}", str(orig_z))
+                            .replace("{x}", str(orig_x))
+                            .replace("{y}", str(orig_y))
+                        )
+                        dest = TILES_DIR / slug / str(local_z) / str(local_x) / f"{local_y}.{ext}"
+                        all_jobs.append((url, dest, slug))
+                        ts_jobs += 1
+                continue
 
             # Para z=6 (Day/Night) e z=5 (Night), recorta exatamente para a ilha de Leonida (+ margem)
             if local_z in ISLAND_LOCAL_BOUNDS and (local_z >= 6 or slug == "night"):
@@ -299,11 +358,12 @@ def download_tiles_for_sets(
                 "extension": ext,
                 "min_zoom": 0,
                 "max_native_zoom": max_local_z,
-                "max_zoom": max_local_z + 1,
+                "max_zoom": max_local_z,
                 "orig_min_zoom": orig_min_zoom,
                 "tile_size": 256,
                 "background_color": bg_color,
                 "zoom_tile_bounds": zoom_tile_bounds,
+                "zoom_row_ranges": zoom_row_ranges,
                 "planned_tiles": ts_jobs,
             }
         )
@@ -538,6 +598,17 @@ def main() -> int:
                 "Origin": "https://mapgenie.io",
             }
         )
+        # Probe rápido para verificar se há acesso à CDN de tiles antes de baixar milhares de arquivos
+        try:
+            probe = session.get("https://tiles.mapgenie.io/games/grand-theft-auto-6/leonida/day-v2/15/16320/16320.jpg", timeout=10, stream=True)
+            probe.close()
+            if probe.status_code != 200:
+                print(f"[ERRO] Probe zoom 7 (orig_z=15) retornou HTTP {probe.status_code}.", file=sys.stderr)
+                return 1
+            print("[OK] Nível 7 (orig_z=15 / 32768x32768px) confirmado no MapGenie!")
+        except Exception as exc:
+            print(f"[ERRO] Sem acesso ao servidor de tiles: {exc}", file=sys.stderr)
+            return 1
         # Reconstroi lista de tile_sets preservando nomes traduzidos
         existing_ts = dataset.get("tile_sets") or []
         source_ts = []

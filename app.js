@@ -278,11 +278,12 @@
     },
 
     _getIconSizeForZoom(zoom) {
-      if (zoom <= 1.5) return 18;
-      if (zoom <= 2.5) return 22;
-      if (zoom <= 3.5) return 26;
-      if (zoom <= 4.5) return 30;
-      return 34;
+      if (zoom <= 1) return 18;
+      if (zoom <= 2) return 22;
+      if (zoom <= 3) return 26;
+      if (zoom <= 4) return 28;
+      if (zoom <= 5) return 32;
+      return 36;
     },
 
     _redraw() {
@@ -999,9 +1000,22 @@
 
     getTileUrl(coords) {
       const z = this._getZoomForUrl();
+      const zKey = String(z);
+
+      // Máscara fina por linha (ex.: zoom 7 - 32768px)
+      const rowRanges = this._tsConfig.zoom_row_ranges && this._tsConfig.zoom_row_ranges[zKey];
+      if (rowRanges) {
+        const range = rowRanges[String(coords.y)];
+        if (!range || coords.x < range[0] || coords.x > range[1]) {
+          return this._oceanDataUri;
+        }
+        return L.TileLayer.prototype.getTileUrl.call(this, coords);
+      }
+
+      // Bounding box retangular (ex.: zooms 5/6)
       const boundsMap = this._tsConfig.zoom_tile_bounds;
-      if (boundsMap && boundsMap[String(z)]) {
-        const b = boundsMap[String(z)];
+      if (boundsMap && boundsMap[zKey]) {
+        const b = boundsMap[zKey];
         if (coords.x < b.x_min || coords.x > b.x_max || coords.y < b.y_min || coords.y > b.y_max) {
           return this._oceanDataUri;
         }
@@ -1019,15 +1033,15 @@
 
     const initialTs =
       state.data.tile_sets.find((t) => t.slug === state.activeTilesetSlug) || state.data.tile_sets[0];
-    const initialMaxNative = initialTs ? Number(initialTs.max_native_zoom ?? 5) : 5;
-    const initialMaxZoom = initialMaxNative + 1;
+    const initialMaxNative = initialTs ? Number(initialTs.max_native_zoom ?? 7) : 7;
 
+    // zoomSnap: 1 e maxZoom === maxNativeZoom garantem renderização 1:1 sem esticamento/borrão
     const map = L.map("map", {
       crs: L.CRS.Simple,
       minZoom: 1,
-      maxZoom: initialMaxZoom,
-      zoomSnap: 0.5,
-      zoomDelta: 0.5,
+      maxZoom: initialMaxNative,
+      zoomSnap: 1,
+      zoomDelta: 1,
       wheelPxPerZoomLevel: 90,
       maxBounds: paddedBounds,
       maxBoundsViscosity: 0.85,
@@ -1038,16 +1052,17 @@
     L.control.zoom({ position: "bottomright" }).addTo(map);
     state.map = map;
 
-    // Registra tilesets offline (Dia / Noite) sem esticar além de 1 nível acima do zoom nativo
+    // Registra tilesets offline (tiles/day/{z}/{x}/{y}.jpg e tiles/night/{z}/{x}/{y}.jpg)
+    // com maxZoom estritamente igual a maxNativeZoom (zero esticamento digital)
     for (const ts of state.data.tile_sets) {
-      const maxNative = Number(ts.max_native_zoom ?? (ts.slug === "night" ? 4 : 5));
-      const maxZoomAllowed = maxNative + 1;
+      const maxNative = Number(ts.max_native_zoom ?? 7);
+      const template = ts.local_template || `tiles/${ts.slug}/{z}/{x}/{y}.jpg`;
       const layer = new LeonidaTileLayer(
-        ts.local_template,
+        template,
         {
           minZoom: ts.min_zoom ?? 0,
           maxNativeZoom: maxNative,
-          maxZoom: maxZoomAllowed,
+          maxZoom: maxNative,
           tileSize: ts.tile_size || 256,
           bounds: mapBounds,
           noWrap: true,
@@ -1056,7 +1071,7 @@
         },
         ts
       );
-      state.tileLayers.set(ts.slug, { layer, config: ts, maxNative, maxZoomAllowed });
+      state.tileLayers.set(ts.slug, { layer, config: ts, maxNative, maxZoomAllowed: maxNative });
     }
 
     switchTileset(state.activeTilesetSlug);
@@ -1091,7 +1106,7 @@
         return;
       }
       if (!map.hasLayer(state.majorRegionLayer)) state.majorRegionLayer.addTo(map);
-      if (map.getZoom() >= 3.5) {
+      if (map.getZoom() >= 4) {
         if (!map.hasLayer(state.minorRegionLayer)) state.minorRegionLayer.addTo(map);
       } else {
         if (map.hasLayer(state.minorRegionLayer)) map.removeLayer(state.minorRegionLayer);
@@ -1134,9 +1149,9 @@
   }
 
   function recenterMap(animate = true) {
-    // Centro geográfico da ilha de Leonida
+    // Centro geográfico da ilha de Leonida em zoom inteiro 1:1
     const center = mapGenieToSimpleLatLng(0.68, -0.68);
-    state.map.setView(center, 2.5, { animate });
+    state.map.setView(center, 2, { animate });
   }
 
   /* ========================================================================
