@@ -8,9 +8,9 @@
  *   incluindo respostas opacas (no-cors) para que fotos abertas funcionem offline em Modo Avião.
  */
 
-const APP_CACHE = "gta6-leonida-app-v4";
-const TILES_CACHE = "gta6-leonida-tiles-v4";
-const MEDIA_CACHE = "gta6-leonida-media-v4";
+const APP_CACHE = "gta6-leonida-app-v5";
+const TILES_CACHE = "gta6-leonida-tiles-v5";
+const MEDIA_CACHE = "gta6-leonida-media-v5";
 
 const EXTERNAL_MEDIA_HOSTS = new Set(["media.mapgenie.io", "cdn.mapgenie.io"]);
 

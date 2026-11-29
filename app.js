@@ -1346,19 +1346,49 @@
   /* ========================================================================
    * Controles da Interface (Sidebar, Botões, Export/Import)
    * ======================================================================== */
+  function isMobileViewport() {
+    return window.innerWidth <= 820;
+  }
+
   function setSidebarOpen(isOpen) {
+    dom.sidebar.classList.toggle("open", isOpen);
     dom.sidebar.classList.toggle("collapsed", !isOpen);
     dom.btnOpenSidebar.classList.toggle("hidden", isOpen);
-    dom.sidebarBackdrop.classList.toggle("visible", isOpen && window.innerWidth <= 820);
+    dom.btnOpenSidebar.setAttribute("aria-expanded", String(isOpen));
+    dom.sidebarBackdrop.classList.toggle("visible", isOpen && isMobileViewport());
     setTimeout(() => {
       if (state.map) state.map.invalidateSize();
     }, 260);
   }
 
   function bindEvents() {
-    dom.btnCloseSidebar.addEventListener("click", () => setSidebarOpen(false));
-    dom.btnOpenSidebar.addEventListener("click", () => setSidebarOpen(true));
-    dom.sidebarBackdrop.addEventListener("click", () => setSidebarOpen(false));
+    // Impede que o Leaflet intercepte toques/cliques nos controles e na barra lateral (Android/iOS)
+    const mapControlsBar = document.querySelector(".map-top-controls");
+    [dom.btnOpenSidebar, dom.btnCloseSidebar, dom.sidebar, dom.sidebarBackdrop, mapControlsBar].forEach((el) => {
+      if (!el) return;
+      L.DomEvent.disableClickPropagation(el);
+      L.DomEvent.disableScrollPropagation(el);
+    });
+
+    const openSidebarHandler = (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      setSidebarOpen(true);
+    };
+    const closeSidebarHandler = (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      setSidebarOpen(false);
+    };
+
+    dom.btnCloseSidebar.addEventListener("click", closeSidebarHandler);
+    dom.btnOpenSidebar.addEventListener("click", openSidebarHandler);
+    dom.sidebarBackdrop.addEventListener("click", closeSidebarHandler);
+
+    window.addEventListener("resize", () => {
+      const isOpen = dom.sidebar.classList.contains("open");
+      dom.sidebarBackdrop.classList.toggle("visible", isOpen && isMobileViewport());
+    });
 
     dom.searchForm.addEventListener("submit", (ev) => {
       ev.preventDefault();
@@ -1565,10 +1595,8 @@
     renderCategoriesSidebar();
     bindEvents();
 
-    // Em telas pequenas inicia recolhido para dar destaque ao mapa
-    if (window.innerWidth <= 820) {
-      setSidebarOpen(false);
-    }
+    // Em telas pequenas inicia recolhido para dar destaque ao mapa; no desktop inicia aberto
+    setSidebarOpen(!isMobileViewport());
 
     dom.loadingOverlay.classList.add("hidden");
   }

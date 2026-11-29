@@ -32,10 +32,11 @@
             <p>Mapa Interativo • GTA 6</p>
           </div>
         </div>
-        <button id="btn-close-sidebar" class="icon-btn" title="Recolher barra lateral" aria-label="Recolher barra lateral">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+        <button id="btn-close-sidebar" class="icon-btn close-sidebar-btn" type="button" title="Fechar filtros e voltar ao mapa" aria-label="Fechar filtros e voltar ao mapa">
+          <svg class="icon-desktop-collapse" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2">
             <path d="M15 18l-6-6 6-6" />
           </svg>
+          <span class="icon-mobile-close" aria-hidden="true">×</span>
         </button>
       </header>
 
@@ -120,8 +121,8 @@
     <!-- Área Principal do Mapa -->
     <main id="map-container" class="map-container">
       <!-- Botão flutuante para abrir sidebar -->
-      <button id="btn-open-sidebar" class="floating-open-btn hidden" title="Abrir painel de filtros" aria-label="Abrir painel de filtros">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+      <button id="btn-open-sidebar" class="floating-open-btn hidden" type="button" title="Abrir painel de filtros" aria-label="Abrir painel de filtros" aria-controls="sidebar" aria-expanded="false">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
           <path d="M3 6h18M3 12h18M3 18h18" />
         </svg>
         <span>Filtros</span>
