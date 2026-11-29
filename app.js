@@ -880,7 +880,7 @@
 
     if (shouldFocus) {
       const targetZoom = Math.max(state.map.getZoom(), 4);
-      state.map.setView(loc._latlng, targetZoom, { animate: true });
+      state.map.setView(loc._latlng, targetZoom, { animate: false });
     }
 
     const popup = L.popup({
