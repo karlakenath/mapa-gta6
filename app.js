@@ -31,6 +31,8 @@
     regionLayer: null,
     markerLayer: null,
     activePopup: null,
+    linkedFileHandle: null,
+    autoBackupTimer: null,
   };
 
   // Referências de DOM
@@ -71,6 +73,9 @@
     btnImport: document.getElementById("btn-import"),
     fileImport: document.getElementById("file-import"),
     btnReset: document.getElementById("btn-reset"),
+    backupDot: document.getElementById("backup-dot"),
+    backupStatusText: document.getElementById("backup-status-text"),
+    btnLinkBackup: document.getElementById("btn-link-backup"),
     photoLightbox: document.getElementById("photo-lightbox"),
     lightboxTitle: document.getElementById("lightbox-title"),
     lightboxCounter: document.getElementById("lightbox-counter"),
@@ -141,12 +146,14 @@
     }
   }
 
-  function saveCompleted() {
+  function saveCompleted(triggerAutoBackup = true) {
     localStorage.setItem(STORAGE_KEYS.completed, JSON.stringify(Array.from(state.completedIds)));
+    if (triggerAutoBackup) scheduleAutoBackup();
   }
 
-  function saveNotes() {
+  function saveNotes(triggerAutoBackup = true) {
     localStorage.setItem(STORAGE_KEYS.notes, JSON.stringify(state.notesById));
+    if (triggerAutoBackup) scheduleAutoBackup();
   }
 
   function savePrefs() {
@@ -160,6 +167,248 @@
         activeCategories: Array.from(state.activeCategories),
       })
     );
+  }
+
+  /* ========================================================================
+   * Backup Automático Contínuo (Servidor Local + File System Access API)
+   * ======================================================================== */
+  const FS_HANDLE_DB = "gta6_leonida_fs_db";
+  const FS_HANDLE_STORE = "handles";
+  const FS_HANDLE_KEY = "linked_backup_file";
+
+  function isLocalBackupServer() {
+    const h = window.location.hostname;
+    return h === "127.0.0.1" || h === "localhost";
+  }
+
+  function formatHourMinute(date = new Date()) {
+    return date.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  }
+
+  function setBackupStatus(text, tone = "idle") {
+    if (!dom.backupStatusText || !dom.backupDot) return;
+    dom.backupStatusText.textContent = text;
+    dom.backupDot.className = `backup-dot ${tone}`;
+  }
+
+  function buildBackupPayload() {
+    return {
+      app: "gta6-leonida-map",
+      updated_at: new Date().toISOString(),
+      completed_ids: Array.from(state.completedIds),
+      notes: state.notesById,
+    };
+  }
+
+  function openHandleDb() {
+    return new Promise((resolve, reject) => {
+      if (!("indexedDB" in window)) return resolve(null);
+      const req = indexedDB.open(FS_HANDLE_DB, 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains(FS_HANDLE_STORE)) {
+          req.result.createObjectStore(FS_HANDLE_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function persistLinkedHandle(handle) {
+    try {
+      const db = await openHandleDb();
+      if (!db) return;
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(FS_HANDLE_STORE, "readwrite");
+        tx.objectStore(FS_HANDLE_STORE).put(handle, FS_HANDLE_KEY);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch {
+      // ignora se IndexedDB estiver bloqueado
+    }
+  }
+
+  async function restoreLinkedHandle() {
+    if (typeof window.showSaveFilePicker !== "function") return;
+    try {
+      const db = await openHandleDb();
+      if (!db) return;
+      const handle = await new Promise((resolve, reject) => {
+        const tx = db.transaction(FS_HANDLE_STORE, "readonly");
+        const req = tx.objectStore(FS_HANDLE_STORE).get(FS_HANDLE_KEY);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+      if (handle) {
+        state.linkedFileHandle = handle;
+        updateLinkBackupButton();
+      }
+    } catch {
+      // ignora
+    }
+  }
+
+  function updateLinkBackupButton(needsPermission = false) {
+    if (!dom.btnLinkBackup) return;
+    const supported = typeof window.showSaveFilePicker === "function";
+    dom.btnLinkBackup.classList.toggle("hidden", !supported);
+    if (!supported) return;
+
+    if (state.linkedFileHandle) {
+      dom.btnLinkBackup.classList.add("linked");
+      dom.btnLinkBackup.textContent = needsPermission
+        ? `🔑 Reautorizar: ${state.linkedFileHandle.name}`
+        : `✓ Vinculado: ${state.linkedFileHandle.name}`;
+    } else {
+      dom.btnLinkBackup.classList.remove("linked");
+      dom.btnLinkBackup.textContent = "🔗 Vincular arquivo de backup";
+    }
+  }
+
+  async function writeToLinkedFile(payload, requestIfPrompt = false) {
+    const handle = state.linkedFileHandle;
+    if (!handle) return { ok: false, skipped: true };
+    try {
+      let perm = await handle.queryPermission({ mode: "readwrite" });
+      if (perm !== "granted" && requestIfPrompt) {
+        perm = await handle.requestPermission({ mode: "readwrite" });
+      }
+      if (perm !== "granted") {
+        updateLinkBackupButton(true);
+        return { ok: false, needsPermission: true };
+      }
+      const writable = await handle.createWritable();
+      await writable.write(JSON.stringify(payload, null, 2));
+      await writable.close();
+      updateLinkBackupButton(false);
+      return { ok: true };
+    } catch (err) {
+      console.warn("Falha ao gravar no arquivo vinculado:", err);
+      return { ok: false, error: err };
+    }
+  }
+
+  async function linkBackupFile() {
+    if (typeof window.showSaveFilePicker !== "function") {
+      showToast("Use Exportar/Importar neste navegador.");
+      return;
+    }
+
+    // Se já houver handle salvo apenas precisando de reautorização, tenta reautorizar primeiro
+    if (state.linkedFileHandle) {
+      try {
+        const perm = await state.linkedFileHandle.queryPermission({ mode: "readwrite" });
+        if (perm !== "granted") {
+          const granted = await state.linkedFileHandle.requestPermission({ mode: "readwrite" });
+          if (granted === "granted") {
+            const res = await writeToLinkedFile(buildBackupPayload(), false);
+            if (res.ok) {
+              setBackupStatus(`Backup salvo às ${formatHourMinute()}`, "saved");
+              showToast(`Backup retomado em ${state.linkedFileHandle.name}!`);
+              return;
+            }
+          }
+        }
+      } catch {
+        // segue para escolher novo arquivo
+      }
+    }
+
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: "progresso_gta6_leonida.json",
+        types: [
+          {
+            description: "Backup JSON do Mapa GTA 6",
+            accept: { "application/json": [".json"] },
+          },
+        ],
+      });
+      state.linkedFileHandle = handle;
+      await persistLinkedHandle(handle);
+      updateLinkBackupButton(false);
+
+      const res = await writeToLinkedFile(buildBackupPayload(), true);
+      if (res.ok) {
+        setBackupStatus(`Backup salvo às ${formatHourMinute()}`, "saved");
+        showToast(`Arquivo vinculado: ${handle.name}`);
+      }
+    } catch (err) {
+      if (err && err.name !== "AbortError") {
+        showToast("Não foi possível vincular o arquivo.");
+      }
+    }
+  }
+
+  async function performAutoBackup() {
+    const payload = buildBackupPayload();
+    let savedToServer = false;
+    let savedToFile = false;
+    let fileNeedsPerm = false;
+
+    if (isLocalBackupServer()) {
+      try {
+        const resp = await fetch("./api/backup", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (resp.ok) savedToServer = true;
+      } catch {
+        // servidor local indisponível momentaneamente
+      }
+    }
+
+    if (state.linkedFileHandle) {
+      const fileRes = await writeToLinkedFile(payload, false);
+      if (fileRes.ok) savedToFile = true;
+      else if (fileRes.needsPermission) fileNeedsPerm = true;
+    }
+
+    const hhmm = formatHourMinute();
+    if (savedToServer || savedToFile) {
+      setBackupStatus(`Backup salvo às ${hhmm}`, "saved");
+    } else if (fileNeedsPerm) {
+      setBackupStatus(`Salvo local às ${hhmm} (clique em Reautorizar)`, "saving");
+    } else {
+      setBackupStatus(`Salvo no navegador às ${hhmm}`, "saved");
+    }
+  }
+
+  function scheduleAutoBackup() {
+    setBackupStatus("Salvando backup...", "saving");
+    clearTimeout(state.autoBackupTimer);
+    state.autoBackupTimer = setTimeout(() => {
+      performAutoBackup();
+    }, 1000);
+  }
+
+  async function tryRestoreFromLocalBackup() {
+    if (!isLocalBackupServer()) return false;
+    const hasNotes = Object.values(state.notesById).some((v) => v && v.trim());
+    if (state.completedIds.size > 0 || hasNotes) return false;
+
+    try {
+      const resp = await fetch("./api/backup", { cache: "no-store" });
+      if (!resp.ok) return false;
+      const data = await resp.json();
+      let restored = false;
+
+      if (Array.isArray(data.completed_ids) && data.completed_ids.length > 0) {
+        state.completedIds = new Set(data.completed_ids.map(Number));
+        saveCompleted(false);
+        restored = true;
+      }
+      if (data.notes && typeof data.notes === "object" && Object.keys(data.notes).length > 0) {
+        state.notesById = data.notes;
+        saveNotes(false);
+        restored = true;
+      }
+      return restored;
+    } catch {
+      return false;
+    }
   }
 
   /* ========================================================================
@@ -1443,13 +1692,16 @@
 
     dom.btnRecenter.addEventListener("click", () => recenterMap(true));
 
-    // Exportar backup JSON
+    // Vincular arquivo de backup contínuo (File System Access API)
+    if (dom.btnLinkBackup) {
+      dom.btnLinkBackup.addEventListener("click", linkBackupFile);
+    }
+
+    // Exportar backup JSON (alternativa manual para celular/iOS/Android)
     dom.btnExport.addEventListener("click", () => {
       const payload = {
-        app: "gta6-leonida-map",
+        ...buildBackupPayload(),
         exported_at: new Date().toISOString(),
-        completed_ids: Array.from(state.completedIds),
-        notes: state.notesById,
       };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
@@ -1458,6 +1710,7 @@
       a.download = "gta6_progresso_leonida.json";
       a.click();
       URL.revokeObjectURL(url);
+      setBackupStatus(`Exportado às ${formatHourMinute()}`, "saved");
       showToast("Backup exportado!");
     });
 
@@ -1594,6 +1847,17 @@
     initLeafletMap();
     renderCategoriesSidebar();
     bindEvents();
+    updateLinkBackupButton(false);
+
+    if (state._restoredFromLocalBackup) {
+      setBackupStatus(`Backup restaurado às ${formatHourMinute()}`, "saved");
+      showToast("Progresso restaurado do backup local!");
+    } else if (isLocalBackupServer()) {
+      setBackupStatus("Backup automático local ativo", "saved");
+    } else {
+      setBackupStatus("Salvamento no navegador ativo", "saved");
+    }
+    restoreLinkedHandle();
 
     // Em telas pequenas inicia recolhido para dar destaque ao mapa; no desktop inicia aberto
     setSidebarOpen(!isMobileViewport());
@@ -1603,6 +1867,7 @@
 
   async function boot() {
     loadStorage();
+    state._restoredFromLocalBackup = await tryRestoreFromLocalBackup();
 
     // Fallback manual se o usuário abrir via file://
     dom.manualJsonInput.addEventListener("change", async (ev) => {

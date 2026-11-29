@@ -105,16 +105,32 @@
 
       <!-- Rodapé da Sidebar -->
       <footer class="sidebar-footer">
-        <button id="btn-export" class="footer-btn" type="button" title="Exportar progresso e anotações (JSON)">
-          Exportar
-        </button>
-        <button id="btn-import" class="footer-btn" type="button" title="Importar backup de progresso (JSON)">
-          Importar
-        </button>
-        <input id="file-import" type="file" accept="application/json" class="hidden" />
-        <button id="btn-reset" class="footer-btn danger" type="button" title="Limpar progresso e anotações salvos">
-          Resetar
-        </button>
+        <div class="backup-bar">
+          <div id="backup-status" class="backup-status" aria-live="polite">
+            <span class="backup-dot" id="backup-dot"></span>
+            <span id="backup-status-text">Salvamento local ativo</span>
+          </div>
+          <button
+            id="btn-link-backup"
+            class="footer-btn link-backup-btn hidden"
+            type="button"
+            title="Vincular um arquivo .json (ex.: no Google Drive/OneDrive/iCloud) para sobrescrever automaticamente a cada alteração"
+          >
+            🔗 Vincular arquivo de backup
+          </button>
+        </div>
+        <div class="footer-actions-row">
+          <button id="btn-export" class="footer-btn" type="button" title="Exportar progresso e anotações (JSON)">
+            Exportar
+          </button>
+          <button id="btn-import" class="footer-btn" type="button" title="Importar backup de progresso (JSON)">
+            Importar
+          </button>
+          <input id="file-import" type="file" accept="application/json" class="hidden" />
+          <button id="btn-reset" class="footer-btn danger" type="button" title="Limpar progresso e anotações salvos">
+            Resetar
+          </button>
+        </div>
       </footer>
     </aside>
 

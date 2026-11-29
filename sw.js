@@ -8,9 +8,9 @@
  *   incluindo respostas opacas (no-cors) para que fotos abertas funcionem offline em Modo Avião.
  */
 
-const APP_CACHE = "gta6-leonida-app-v5";
-const TILES_CACHE = "gta6-leonida-tiles-v5";
-const MEDIA_CACHE = "gta6-leonida-media-v5";
+const APP_CACHE = "gta6-leonida-app-v6";
+const TILES_CACHE = "gta6-leonida-tiles-v6";
+const MEDIA_CACHE = "gta6-leonida-media-v6";
 
 const EXTERNAL_MEDIA_HOSTS = new Set(["media.mapgenie.io", "cdn.mapgenie.io"]);
 
@@ -103,6 +103,9 @@ self.addEventListener("fetch", (event) => {
   }
 
   if (url.origin !== self.location.origin) return;
+
+  // Nunca intercepta rotas da API local de backup
+  if (url.pathname.startsWith("/api/")) return;
 
   // 1. Tiles do mapa: Cache-First com gravação sob demanda em TILES_CACHE
   if (url.pathname.includes("/tiles/")) {

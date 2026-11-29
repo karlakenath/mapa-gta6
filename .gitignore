@@ -4,3 +4,5 @@ __pycache__/
 Thumbs.db
 gta6_dados_en.json
 cache_traducao_ptbr.json
+progresso_backup.json
+progresso_backup.json.tmp

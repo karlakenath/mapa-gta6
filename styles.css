@@ -605,12 +605,80 @@ body {
 
 /* Rodapé da Sidebar */
 .sidebar-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 12px 10px;
+  border-top: 1px solid var(--border-subtle);
+  background: rgba(11, 14, 23, 0.88);
+}
+
+.backup-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.backup-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  min-width: 0;
+}
+
+.backup-status span:last-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.backup-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.backup-dot.saved {
+  background: var(--accent-green);
+  box-shadow: 0 0 6px rgba(16, 185, 129, 0.7);
+}
+
+.backup-dot.saving {
+  background: var(--accent-amber);
+}
+
+.backup-dot.error {
+  background: var(--accent-danger);
+}
+
+.link-backup-btn {
+  width: 100%;
+  text-align: center;
+  border-color: rgba(34, 211, 238, 0.35);
+  color: var(--accent-cyan);
+  background: rgba(34, 211, 238, 0.08);
+}
+
+.link-backup-btn:hover {
+  border-color: var(--accent-cyan);
+  background: rgba(34, 211, 238, 0.16);
+  color: #fff;
+}
+
+.link-backup-btn.linked {
+  border-color: rgba(16, 185, 129, 0.45);
+  color: var(--accent-green);
+  background: rgba(16, 185, 129, 0.1);
+}
+
+.footer-actions-row {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;
   gap: 6px;
-  padding: 10px 12px;
-  border-top: 1px solid var(--border-subtle);
-  background: rgba(11, 14, 23, 0.85);
 }
 
 .footer-btn {
