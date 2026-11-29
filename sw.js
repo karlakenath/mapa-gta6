@@ -1,17 +1,18 @@
 /* Service Worker — Mapa GTA 6 - Leonida (PWA 100% Offline)
  *
- * Versão v3: força descarte de caches antigos (v1/v2) para garantir os tiles nítidos
- * de alta resolução (até zoom 7 / 32768px) e as atualizações de app.js / styles.css.
- *
- * Estratégias:
- * - Pré-cache no install: shell completo (HTML, CSS, JS, JSON, atlas, vendor Leaflet, ícones e tiles base).
- * - Network-First com fallback para cache nos arquivos principais do app (sempre atualizado quando online,
- *   100% funcional em Modo Avião quando offline).
- * - Cache-First com gravação sob demanda para todos os tiles visitados em tiles/.
+ * Versão v4:
+ * - Pré-cache dos arquivos essenciais (HTML, CSS, JS, JSON, atlas, vendor, ícones e tiles base).
+ * - Network-First com fallback offline nos arquivos principais (HTML, JS, CSS, JSON).
+ * - Cache sob demanda para tiles locais em tiles/ (TILES_CACHE).
+ * - Cache sob demanda para fotos externas dos pontos em media.mapgenie.io (MEDIA_CACHE),
+ *   incluindo respostas opacas (no-cors) para que fotos abertas funcionem offline em Modo Avião.
  */
 
-const APP_CACHE = "gta6-leonida-app-v3";
-const TILES_CACHE = "gta6-leonida-tiles-v3";
+const APP_CACHE = "gta6-leonida-app-v4";
+const TILES_CACHE = "gta6-leonida-tiles-v4";
+const MEDIA_CACHE = "gta6-leonida-media-v4";
+
+const EXTERNAL_MEDIA_HOSTS = new Set(["media.mapgenie.io", "cdn.mapgenie.io"]);
 
 const PRECACHE_ASSETS = [
   "./",
@@ -27,7 +28,7 @@ const PRECACHE_ASSETS = [
   "./assets/apple-touch-icon.png",
   "./vendor/leaflet/leaflet.css",
   "./vendor/leaflet/leaflet.js",
-  // Tiles base de visão geral (garante o mapa visível mesmo antes do primeiro zoom offline)
+  // Tiles base de visão geral
   "./tiles/day/0/0/0.jpg",
   "./tiles/day/1/0/0.jpg",
   "./tiles/day/1/0/1.jpg",
@@ -56,7 +57,7 @@ self.addEventListener("install", (event) => {
 });
 
 self.addEventListener("activate", (event) => {
-  const validCaches = new Set([APP_CACHE, TILES_CACHE]);
+  const validCaches = new Set([APP_CACHE, TILES_CACHE, MEDIA_CACHE]);
   event.waitUntil(
     caches
       .keys()
@@ -79,9 +80,31 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
 
   const url = new URL(req.url);
+
+  // 0. Fotos externas dos pontos (media.mapgenie.io): Cache-First sob demanda (suporta opaque/CORS)
+  if (EXTERNAL_MEDIA_HOSTS.has(url.hostname)) {
+    event.respondWith(
+      caches.open(MEDIA_CACHE).then(async (mediaCache) => {
+        const cached = await mediaCache.match(req);
+        if (cached) return cached;
+
+        try {
+          const networkResp = await fetch(req);
+          if (networkResp && (networkResp.ok || networkResp.type === "opaque")) {
+            mediaCache.put(req, networkResp.clone());
+          }
+          return networkResp;
+        } catch {
+          return new Response("", { status: 404, statusText: "Offline media not cached" });
+        }
+      })
+    );
+    return;
+  }
+
   if (url.origin !== self.location.origin) return;
 
-  // 1. Tiles do mapa: Cache-First com gravação sob demanda em TILES_CACHE (v3)
+  // 1. Tiles do mapa: Cache-First com gravação sob demanda em TILES_CACHE
   if (url.pathname.includes("/tiles/")) {
     event.respondWith(
       caches.open(TILES_CACHE).then(async (tileCache) => {

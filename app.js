@@ -71,6 +71,14 @@
     btnImport: document.getElementById("btn-import"),
     fileImport: document.getElementById("file-import"),
     btnReset: document.getElementById("btn-reset"),
+    photoLightbox: document.getElementById("photo-lightbox"),
+    lightboxTitle: document.getElementById("lightbox-title"),
+    lightboxCounter: document.getElementById("lightbox-counter"),
+    lightboxClose: document.getElementById("lightbox-close"),
+    lightboxPrev: document.getElementById("lightbox-prev"),
+    lightboxNext: document.getElementById("lightbox-next"),
+    lightboxImg: document.getElementById("lightbox-img"),
+    lightboxThumbs: document.getElementById("lightbox-thumbs"),
     toast: document.getElementById("toast"),
   };
 
@@ -550,7 +558,80 @@
   }
 
   /* ========================================================================
-   * Pop-up Interativo (Concluído + Anotações Pessoais)
+   * Lightbox em Tela Cheia para Fotos dos Pontos
+   * ======================================================================== */
+  const lightboxState = {
+    images: [],
+    index: 0,
+    title: "",
+  };
+
+  function getLocationImages(loc) {
+    if (!loc || !Array.isArray(loc.media)) return [];
+    return loc.media.filter((m) => m && m.url && (!m.type || m.type === "image"));
+  }
+
+  function isReadableCaption(caption) {
+    if (!caption) return false;
+    const trimmed = caption.trim();
+    if (!trimmed || trimmed.toLowerCase() === "image") return false;
+    return !/^[0-9a-f]{24,64}$/i.test(trimmed);
+  }
+
+  function renderLightbox() {
+    const imgs = lightboxState.images;
+    if (!imgs.length) return;
+    const idx = ((lightboxState.index % imgs.length) + imgs.length) % imgs.length;
+    lightboxState.index = idx;
+    const current = imgs[idx];
+
+    const extraCaption = isReadableCaption(current.title) ? ` — ${current.title}` : "";
+    dom.lightboxTitle.textContent = `${lightboxState.title}${extraCaption}`;
+    dom.lightboxCounter.textContent = imgs.length > 1 ? `Foto ${idx + 1} de ${imgs.length}` : "Foto";
+    dom.lightboxImg.src = current.url;
+    dom.lightboxImg.alt = `${lightboxState.title} (${idx + 1}/${imgs.length})`;
+
+    const showNav = imgs.length > 1;
+    dom.lightboxPrev.classList.toggle("hidden", !showNav);
+    dom.lightboxNext.classList.toggle("hidden", !showNav);
+    dom.lightboxThumbs.classList.toggle("hidden", !showNav);
+
+    if (showNav) {
+      dom.lightboxThumbs.innerHTML = imgs
+        .map(
+          (m, i) => `
+            <button type="button" class="lightbox-thumb ${i === idx ? "active" : ""}" data-lb-idx="${i}" title="Foto ${i + 1}">
+              <img src="${escapeHtml(m.url)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" />
+            </button>
+          `
+        )
+        .join("");
+
+      dom.lightboxThumbs.querySelectorAll(".lightbox-thumb").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          lightboxState.index = Number(btn.dataset.lbIdx);
+          renderLightbox();
+        });
+      });
+    }
+  }
+
+  function openLightbox(images, startIndex, title) {
+    if (!images || !images.length) return;
+    lightboxState.images = images;
+    lightboxState.index = startIndex || 0;
+    lightboxState.title = title || "Foto do local";
+    renderLightbox();
+    dom.photoLightbox.classList.remove("hidden");
+  }
+
+  function closeLightbox() {
+    dom.photoLightbox.classList.add("hidden");
+    dom.lightboxImg.src = "";
+  }
+
+  /* ========================================================================
+   * Pop-up Interativo (Galeria + Concluído + Anotações Pessoais)
    * ======================================================================== */
   function buildPopupContent(loc) {
     const cat = state.categoriesById.get(loc.category_id);
@@ -560,6 +641,112 @@
     const colorHex = `#${(cat && cat.color) || "ff4d8d"}`;
     const iconStyle = cat ? getAtlasIconStyle(cat.icon, 26) : "";
     const descHtml = formatDescriptionMarkdown(loc.description);
+    const images = getLocationImages(loc);
+
+    const container = document.createElement("div");
+    container.className = "mg-popup-shell";
+
+    // Galeria de fotos no topo do pop-up (estilo MapGenie)
+    if (images.length > 0) {
+      let currentIdx = 0;
+      const gallery = document.createElement("div");
+      gallery.className = "mg-popup-gallery";
+      gallery.innerHTML = `
+        <div class="mg-gallery-viewport" data-role="gallery-viewport" title="Clique para ampliar em tela cheia">
+          <img
+            class="mg-gallery-main-img"
+            data-role="gallery-main-img"
+            src="${escapeHtml(images[0].url)}"
+            alt="${escapeHtml(loc.title)}"
+            loading="lazy"
+            decoding="async"
+            referrerpolicy="no-referrer"
+          />
+          <div class="mg-gallery-fallback hidden" data-role="gallery-fallback">
+            Foto indisponível offline.<br />Abra uma vez com internet para salvar no cache.
+          </div>
+          ${images.length > 1 ? `<span class="mg-gallery-counter" data-role="gallery-counter">1 / ${images.length}</span>` : ""}
+          ${images.length > 1 ? `<button type="button" class="mg-gallery-nav prev" data-role="gallery-prev" title="Foto anterior" aria-label="Foto anterior">‹</button>` : ""}
+          ${images.length > 1 ? `<button type="button" class="mg-gallery-nav next" data-role="gallery-next" title="Próxima foto" aria-label="Próxima foto">›</button>` : ""}
+          <button type="button" class="mg-gallery-expand-badge" data-role="gallery-expand" title="Ampliar em tela cheia">
+            ⤢ Ampliar
+          </button>
+        </div>
+        ${
+          images.length > 1
+            ? `<div class="mg-gallery-thumbs" data-role="gallery-thumbs">
+                ${images
+                  .map(
+                    (m, i) => `
+                      <button type="button" class="mg-gallery-thumb ${i === 0 ? "active" : ""}" data-thumb-idx="${i}" title="Ver foto ${i + 1}">
+                        <img src="${escapeHtml(m.url)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.style.opacity='0.15'" />
+                      </button>
+                    `
+                  )
+                  .join("")}
+              </div>`
+            : ""
+        }
+      `;
+
+      const viewport = gallery.querySelector('[data-role="gallery-viewport"]');
+      const mainImg = gallery.querySelector('[data-role="gallery-main-img"]');
+      const fallbackEl = gallery.querySelector('[data-role="gallery-fallback"]');
+      const counterEl = gallery.querySelector('[data-role="gallery-counter"]');
+      const prevBtn = gallery.querySelector('[data-role="gallery-prev"]');
+      const nextBtn = gallery.querySelector('[data-role="gallery-next"]');
+      const expandBtn = gallery.querySelector('[data-role="gallery-expand"]');
+      const thumbBtns = Array.from(gallery.querySelectorAll(".mg-gallery-thumb"));
+
+      const setPhotoIndex = (nextIndex) => {
+        currentIdx = ((nextIndex % images.length) + images.length) % images.length;
+        mainImg.classList.remove("hidden");
+        fallbackEl.classList.add("hidden");
+        mainImg.src = images[currentIdx].url;
+        if (counterEl) counterEl.textContent = `${currentIdx + 1} / ${images.length}`;
+        thumbBtns.forEach((b, i) => b.classList.toggle("active", i === currentIdx));
+      };
+
+      mainImg.addEventListener("error", () => {
+        mainImg.classList.add("hidden");
+        fallbackEl.classList.remove("hidden");
+      });
+
+      viewport.addEventListener("click", (ev) => {
+        if (ev.target.closest("[data-role='gallery-prev'], [data-role='gallery-next']")) return;
+        openLightbox(images, currentIdx, loc.title);
+      });
+
+      if (expandBtn) {
+        expandBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          openLightbox(images, currentIdx, loc.title);
+        });
+      }
+
+      if (prevBtn) {
+        prevBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          setPhotoIndex(currentIdx - 1);
+        });
+      }
+
+      if (nextBtn) {
+        nextBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          setPhotoIndex(currentIdx + 1);
+        });
+      }
+
+      thumbBtns.forEach((btn) => {
+        btn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          setPhotoIndex(Number(btn.dataset.thumbIdx));
+        });
+      });
+
+      container.appendChild(gallery);
+    }
 
     const wrap = document.createElement("div");
     wrap.className = "mg-popup";
@@ -612,9 +799,11 @@
       </div>
     `;
 
+    container.appendChild(wrap);
+
     // Impede que cliques/scroll no pop-up movam o mapa
-    L.DomEvent.disableClickPropagation(wrap);
-    L.DomEvent.disableScrollPropagation(wrap);
+    L.DomEvent.disableClickPropagation(container);
+    L.DomEvent.disableScrollPropagation(container);
 
     const btnComplete = wrap.querySelector('[data-role="toggle-complete"]');
     const btnCopy = wrap.querySelector('[data-role="copy-coords"]');
@@ -682,7 +871,7 @@
       persistNote(true);
     });
 
-    return wrap;
+    return container;
   }
 
   function openLocationPopup(loc, shouldFocus = false) {
@@ -695,10 +884,10 @@
     }
 
     const popup = L.popup({
-      maxWidth: 340,
-      minWidth: 280,
+      maxWidth: 360,
+      minWidth: 300,
       offset: [0, -10],
-      autoPanPaddingTopLeft: L.point(24, 68),
+      autoPanPaddingTopLeft: L.point(24, 72),
       autoPanPaddingBottomRight: L.point(24, 24),
     })
       .setLatLng(loc._latlng)
@@ -1283,8 +1472,35 @@
       showToast("Progresso e anotações limpos.");
     });
 
-    // Atalho ESC fecha busca/popup
+    // Controles do Lightbox de fotos
+    dom.lightboxClose.addEventListener("click", closeLightbox);
+    dom.lightboxPrev.addEventListener("click", () => {
+      lightboxState.index -= 1;
+      renderLightbox();
+    });
+    dom.lightboxNext.addEventListener("click", () => {
+      lightboxState.index += 1;
+      renderLightbox();
+    });
+    dom.photoLightbox.addEventListener("click", (ev) => {
+      if (ev.target === dom.photoLightbox || ev.target.classList.contains("lightbox-stage")) {
+        closeLightbox();
+      }
+    });
+
+    // Atalhos de teclado (ESC fecha lightbox/busca; setas navegam no lightbox)
     window.addEventListener("keydown", (ev) => {
+      if (!dom.photoLightbox.classList.contains("hidden")) {
+        if (ev.key === "Escape") closeLightbox();
+        else if (ev.key === "ArrowLeft" && lightboxState.images.length > 1) {
+          lightboxState.index -= 1;
+          renderLightbox();
+        } else if (ev.key === "ArrowRight" && lightboxState.images.length > 1) {
+          lightboxState.index += 1;
+          renderLightbox();
+        }
+        return;
+      }
       if (ev.key === "Escape") {
         dom.searchResults.classList.add("hidden");
       }
