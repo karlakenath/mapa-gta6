@@ -1,20 +1,28 @@
-"""Servidor HTTP local multithread para abrir o Mapa Interativo de GTA 6 offline.
+"""Servidor HTTP local multithread + lançador em modo aplicativo para o Mapa de GTA 6.
 
 Compatível com python e pythonw (sem console).
-- Se a porta 8000 já estiver em uso, apenas abre o endereço no navegador sem erro.
-- Disponibiliza rotas locais para backup automático contínuo:
-    GET  /api/backup -> retorna progresso_backup.json (para restaurar se localStorage estiver vazio)
-    POST /api/backup -> sobrescreve progresso_backup.json de forma atômica na raiz do projeto
+- Abre o mapa em uma janela própria de aplicativo (sem barra de endereços e sem abas)
+  via Microsoft Edge ou Google Chrome (--app=http://127.0.0.1:8000/index.html --start-maximized),
+  associando o ícone icone_gta6.ico e maximizando a janela via API Win32.
+- Se a porta 8000 já estiver em uso, apenas abre a janela do aplicativo e encerra sem travar.
+- Rotas locais para backup automático contínuo:
+    GET  /api/backup -> retorna progresso_backup.json
+    POST /api/backup -> sobrescreve progresso_backup.json de forma atômica
 """
 
 from __future__ import annotations
 
+import ctypes
 import functools
 import http.server
 import json
 import os
+import shutil
 import socket
+import subprocess
 import sys
+import threading
+import time
 import webbrowser
 from datetime import datetime
 from pathlib import Path
@@ -25,7 +33,9 @@ PORT = 8000
 URL = f"http://{HOST}:{PORT}/index.html"
 BASE_DIR = Path(__file__).resolve().parent
 BACKUP_FILE = BASE_DIR / "progresso_backup.json"
-MAX_BACKUP_BYTES = 10 * 1024 * 1024  # 10 MB de limite de segurança
+ICON_FILE = BASE_DIR / "icone_gta6.ico"
+WINDOW_TITLE_MATCH = "Mapa GTA 6"
+MAX_BACKUP_BYTES = 10 * 1024 * 1024  # 10 MB
 
 
 class MapServerHandler(http.server.SimpleHTTPRequestHandler):
@@ -88,7 +98,6 @@ class MapServerHandler(http.server.SimpleHTTPRequestHandler):
             now_iso = datetime.now().isoformat(timespec="seconds")
             data["server_saved_at"] = now_iso
 
-            # Escrita atômica para evitar corrupção de arquivo
             tmp_file = BACKUP_FILE.with_suffix(".json.tmp")
             tmp_file.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
             os.replace(tmp_file, BACKUP_FILE)
@@ -119,10 +128,129 @@ def safe_print(msg: str) -> None:
             pass
 
 
+def find_app_browser() -> str | None:
+    """Localiza Microsoft Edge ou Google Chrome instalado no Windows."""
+    local_app = os.environ.get("LOCALAPPDATA", "")
+    prog_files = os.environ.get("PROGRAMFILES", r"C:\Program Files")
+    prog_files_x86 = os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")
+
+    candidates = [
+        Path(prog_files_x86) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+        Path(prog_files) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+        Path(local_app) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+        Path(prog_files) / "Google" / "Chrome" / "Application" / "chrome.exe",
+        Path(prog_files_x86) / "Google" / "Chrome" / "Application" / "chrome.exe",
+        Path(local_app) / "Google" / "Chrome" / "Application" / "chrome.exe",
+    ]
+
+    for path in candidates:
+        if path.exists():
+            return str(path)
+
+    for exe_name in ("msedge", "chrome"):
+        found = shutil.which(exe_name)
+        if found:
+            return found
+
+    return None
+
+
+def apply_window_icon_and_maximize(timeout_sec: float = 10.0) -> bool:
+    """Encontra a janela do aplicativo 'Mapa GTA 6', maximiza e aplica icone_gta6.ico."""
+    if sys.platform != "win32":
+        return False
+
+    try:
+        user32 = ctypes.windll.user32
+        WM_SETICON = 0x0080
+        ICON_SMALL = 0
+        ICON_BIG = 1
+        IMAGE_ICON = 1
+        LR_LOADFROMFILE = 0x0010
+        SW_MAXIMIZE = 3
+
+        WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+        hicon_small = None
+        hicon_big = None
+        if ICON_FILE.exists():
+            ico_str = str(ICON_FILE)
+            hicon_small = user32.LoadImageW(None, ico_str, IMAGE_ICON, 16, 16, LR_LOADFROMFILE)
+            hicon_big = user32.LoadImageW(None, ico_str, IMAGE_ICON, 64, 64, LR_LOADFROMFILE)
+
+        deadline = time.time() + timeout_sec
+        applied_hwnd = None
+
+        while time.time() < deadline:
+            found_hwnds: list[int] = []
+
+            def _enum_cb(hwnd, _lparam):
+                if user32.IsWindowVisible(hwnd):
+                    length = user32.GetWindowTextLengthW(hwnd)
+                    if length > 0:
+                        buf = ctypes.create_unicode_buffer(length + 1)
+                        user32.GetWindowTextW(hwnd, buf, length + 1)
+                        if WINDOW_TITLE_MATCH in buf.value:
+                            found_hwnds.append(hwnd)
+                return True
+
+            user32.EnumWindows(WNDENUMPROC(_enum_cb), 0)
+
+            if found_hwnds:
+                hwnd = found_hwnds[0]
+                if hicon_small:
+                    user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hicon_small)
+                if hicon_big:
+                    user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, hicon_big)
+                user32.ShowWindow(hwnd, SW_MAXIMIZE)
+                user32.SetForegroundWindow(hwnd)
+                applied_hwnd = hwnd
+                break
+
+            time.sleep(0.25)
+
+        return applied_hwnd is not None
+    except Exception:
+        return False
+
+
+def open_in_app_window(wait_for_window_style: bool = False) -> bool:
+    """Abre o mapa em modo aplicativo (--app) maximizado com icone_gta6.ico."""
+    browser = find_app_browser()
+    if not browser:
+        webbrowser.open(URL)
+        return False
+
+    cmd = [
+        browser,
+        f"--app={URL}",
+        "--start-maximized",
+        "--new-window",
+    ]
+
+    creationflags = 0
+    if sys.platform == "win32":
+        creationflags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
+            subprocess, "CREATE_NEW_PROCESS_GROUP", 0
+        )
+
+    try:
+        subprocess.Popen(cmd, cwd=str(BASE_DIR), creationflags=creationflags)
+    except Exception:
+        webbrowser.open(URL)
+        return False
+
+    if wait_for_window_style:
+        apply_window_icon_and_maximize(timeout_sec=10.0)
+    else:
+        threading.Thread(target=apply_window_icon_and_maximize, args=(10.0,), daemon=True).start()
+    return True
+
+
 def main() -> None:
     if is_port_in_use(HOST, PORT):
-        safe_print(f"Servidor já está ativo em {URL}. Abrindo navegador...")
-        webbrowser.open(URL)
+        safe_print(f"Servidor já está ativo em {URL}. Abrindo janela do aplicativo...")
+        open_in_app_window(wait_for_window_style=True)
         return
 
     handler = functools.partial(MapServerHandler, directory=str(BASE_DIR))
@@ -130,17 +258,15 @@ def main() -> None:
     try:
         httpd = http.server.ThreadingHTTPServer((HOST, PORT), handler)
     except OSError:
-        webbrowser.open(URL)
+        open_in_app_window(wait_for_window_style=True)
         return
 
     safe_print(f"Servidor do Mapa GTA 6 (Leonida) rodando em {URL}")
     safe_print(f"Backup automático contínuo ativo em {BACKUP_FILE}")
     safe_print("Pressione Ctrl+C para encerrar.")
 
-    try:
-        webbrowser.open(URL)
-    except Exception:
-        pass
+    # Inicia a janela do aplicativo em paralelo assim que o servidor estiver escutando
+    threading.Thread(target=open_in_app_window, args=(False,), daemon=True).start()
 
     try:
         with httpd:
